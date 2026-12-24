@@ -1,0 +1,479 @@
+root@118b05d0ead8:/workspace# python3 -c '
+from mujoco_playground import registry
+from config import ENV_NAME, build_runner_cfg
+from device_utils import apply_mjx_overrides_to_playground_cfg, default_num_envs
+
+env_cfg = registry.get_default_config(ENV_NAME)
+apply_mjx_overrides_to_playground_cfg(env_cfg)
+raw_env = registry.load(ENV_NAME, config=env_cfg)
+cfg_dict = build_runner_cfg(raw_env.observation_size)
+
+print("default num_envs:", default_num_envs(None))
+print("learning_rate:", cfg_dict["algorithm"]["learning_rate"])
+print("reward_config.scales:", env_cfg.reward_config.scales)
+'
+default num_envs: 4096
+learning_rate: 0.001
+reward_config.scales: box_target: 8.0
+gripper_box: 4.0
+no_floor_collision: 0.25
+robot_target_qpos: 0.3
+
+---
+
+################################################################################
+                          Learning iteration 1000/1001                           
+
+                            Total steps: 164003840 
+                       Steps per second: 32928 
+                        Collection time: 4.117s 
+                          Learning time: 0.859s 
+                        Mean value loss: 0.7456
+                    Mean surrogate loss: -0.0024
+                      Mean entropy loss: -24.0916
+                            Mean reward: 706.22
+                    Mean episode length: 149.87
+                          Learning rate: 0.0003844
+                        Mean policy std: 5.57
+                Mean episode box_target: 0.0778
+               Mean episode gripper_box: 0.9609
+        Mean episode no_floor_collision: 0.9963
+             Mean episode out_of_bounds: 0.0000
+         Mean episode robot_target_qpos: 0.3250
+--------------------------------------------------------------------------------
+                         Iteration time: 4.98s
+                           Time elapsed: 1:19:13
+                                    ETA: 0:00:00
+
+
+============================================================
+  Обучение завершено за 4779 с (79.6 мин)
+  Логи и чекпоинты: logs/baseline
+============================================================
+config.json                                          model_0.pt     model_150.pt  model_300.pt  model_450.pt  model_550.pt  model_700.pt  model_850.pt
+events.out.tfevents.1796695129.118b05d0ead8.13376.0  model_100.pt   model_200.pt  model_350.pt  model_50.pt   model_600.pt  model_750.pt  model_900.pt
+git                                                  model_1000.pt  model_250.pt  model_400.pt  model_500.pt  model_650.pt  model_800.pt  model_950.pt
+Загрузка чекпоинта: logs/baseline/model_1000.pt
+Device -- cuda:0
+Key device -- {CudaDevice(id=0)}
+obs_shape: 66
+JITing reset and step
+Done JITing reset and step
+--------------------------------------------------------------------------------
+Resolved observation sets: 
+         actor :  ['state']
+         critic :  ['state']
+--------------------------------------------------------------------------------
+Actor Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (distribution): GaussianDistribution()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=8, bias=True)
+  )
+)
+Critic Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=1, bias=True)
+  )
+)
+Среда:    PandaPickCube
+Эпизодов: 10
+
+Запуск интерактивного просмотра через mujoco.viewer...
+(видно через VNC: http://localhost:6080/vnc.html)
+
+/usr/local/lib/python3.10/dist-packages/jax/_src/interpreters/xla.py:119: RuntimeWarning: overflow encountered in cast
+  return np.asarray(x, dtypes.canonicalize_dtype(x.dtype))
+  Эпизод 1/10: reward = 831.86, захват: ✘, успех: ✘ (расстояние до цели = 0.228 м, threshold = 0.05 м)
+  Эпизод 2/10: reward = 687.09, захват: ✘, успех: ✘ (расстояние до цели = 0.387 м, threshold = 0.05 м)
+  Эпизод 3/10: reward = 655.08, захват: ✘, успех: ✘ (расстояние до цели = 0.425 м, threshold = 0.05 м)
+  Эпизод 4/10: reward = 700.36, захват: ✘, успех: ✘ (расстояние до цели = 0.373 м, threshold = 0.05 м)
+  Эпизод 5/10: reward = 683.37, захват: ✘, успех: ✘ (расстояние до цели = 0.397 м, threshold = 0.05 м)
+  Эпизод 6/10: reward = 764.80, захват: ✘, успех: ✘ (расстояние до цели = 0.298 м, threshold = 0.05 м)
+  Эпизод 7/10: reward = 684.25, захват: ✘, успех: ✘ (расстояние до цели = 0.363 м, threshold = 0.05 м)
+  Эпизод 8/10: reward = 666.10, захват: ✘, успех: ✘ (расстояние до цели = 0.436 м, threshold = 0.05 м)
+  Эпизод 9/10: reward = 690.18, захват: ✘, успех: ✘ (расстояние до цели = 0.389 м, threshold = 0.05 м)
+  Эпизод 10/10: reward = 685.07, захват: ✘, успех: ✘ (расстояние до цели = 0.384 м, threshold = 0.05 м)
+
+Итого: захватов 0/10, success rate = 0/10, средняя награда 704.81
+
+
+---
+
+################################################################################
+                          Learning iteration 1000/1001                           
+
+                            Total steps: 82001920 
+                       Steps per second: 31058 
+                        Collection time: 2.239s 
+                          Learning time: 0.398s 
+                        Mean value loss: 18.4938
+                    Mean surrogate loss: -0.0068
+                      Mean entropy loss: -21.1909
+                            Mean reward: 1378.10
+                    Mean episode length: 149.96
+                          Learning rate: 0.0002601
+                        Mean policy std: 3.564
+                Mean episode box_target: 0.7845
+               Mean episode gripper_box: 0.9074
+        Mean episode no_floor_collision: 0.9953
+             Mean episode out_of_bounds: 0.0000
+         Mean episode robot_target_qpos: 0.3634
+--------------------------------------------------------------------------------
+                         Iteration time: 2.64s
+                           Time elapsed: 0:44:59
+                                    ETA: 0:00:00
+
+
+============================================================
+  Обучение завершено за 2724 с (45.4 мин)
+  Логи и чекпоинты: logs/num_envs_2048
+============================================================
+config.json                                          model_0.pt     model_150.pt  model_300.pt  model_450.pt  model_550.pt  model_700.pt  model_850.pt
+events.out.tfevents.1796704757.118b05d0ead8.13889.0  model_100.pt   model_200.pt  model_350.pt  model_50.pt   model_600.pt  model_750.pt  model_900.pt
+git                                                  model_1000.pt  model_250.pt  model_400.pt  model_500.pt  model_650.pt  model_800.pt  model_950.pt
+Загрузка чекпоинта: logs/num_envs_2048/model_1000.pt
+Device -- cuda:0
+Key device -- {CudaDevice(id=0)}
+obs_shape: 66
+JITing reset and step
+Done JITing reset and step
+--------------------------------------------------------------------------------
+Resolved observation sets: 
+         actor :  ['state']
+         critic :  ['state']
+--------------------------------------------------------------------------------
+Actor Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (distribution): GaussianDistribution()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=8, bias=True)
+  )
+)
+Critic Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=1, bias=True)
+  )
+)
+Среда:    PandaPickCube
+Эпизодов: 10
+
+Запуск интерактивного просмотра через mujoco.viewer...
+(видно через VNC: http://localhost:6080/vnc.html)
+
+/usr/local/lib/python3.10/dist-packages/jax/_src/interpreters/xla.py:119: RuntimeWarning: overflow encountered in cast
+  return np.asarray(x, dtypes.canonicalize_dtype(x.dtype))
+  Эпизод 1/10: reward = 1487.06, захват: ✔, успех: ✔ (расстояние до цели = 0.006 м, threshold = 0.05 м)
+  Эпизод 2/10: reward = 1566.13, захват: ✔, успех: ✔ (расстояние до цели = 0.008 м, threshold = 0.05 м)
+  Эпизод 3/10: reward = 1510.51, захват: ✔, успех: ✔ (расстояние до цели = 0.004 м, threshold = 0.05 м)
+  Эпизод 4/10: reward = 1358.39, захват: ✔, успех: ✔ (расстояние до цели = 0.015 м, threshold = 0.05 м)
+  Эпизод 5/10: reward = 1565.02, захват: ✔, успех: ✔ (расстояние до цели = 0.005 м, threshold = 0.05 м)
+  Эпизод 6/10: reward = 1624.62, захват: ✔, успех: ✔ (расстояние до цели = 0.007 м, threshold = 0.05 м)
+  Эпизод 7/10: reward = 1503.08, захват: ✔, успех: ✔ (расстояние до цели = 0.010 м, threshold = 0.05 м)
+  Эпизод 8/10: reward = 1420.59, захват: ✔, успех: ✔ (расстояние до цели = 0.009 м, threshold = 0.05 м)
+  Эпизод 9/10: reward = 1572.91, захват: ✔, успех: ✔ (расстояние до цели = 0.007 м, threshold = 0.05 м)
+  Эпизод 10/10: reward = 1565.17, захват: ✔, успех: ✔ (расстояние до цели = 0.010 м, threshold = 0.05 м)
+
+Итого: захватов 10/10, success rate = 10/10, средняя награда 1517.35
+
+---
+
+################################################################################
+                          Learning iteration 1000/1001                           
+
+                            Total steps: 164003840 
+                       Steps per second: 30353 
+                        Collection time: 4.559s 
+                          Learning time: 0.839s 
+                        Mean value loss: 6.3858
+                    Mean surrogate loss: -0.0039
+                      Mean entropy loss: -30.1245
+                            Mean reward: 968.23
+                    Mean episode length: 149.89
+                          Learning rate: 0.0003844
+                        Mean policy std: 10.47
+                Mean episode box_target: 0.0770
+               Mean episode gripper_box: 0.9423
+        Mean episode no_floor_collision: 0.9852
+             Mean episode out_of_bounds: 0.0000
+         Mean episode robot_target_qpos: 0.0361
+--------------------------------------------------------------------------------
+                         Iteration time: 5.40s
+                           Time elapsed: 1:25:51
+                                    ETA: 0:00:00
+
+
+============================================================
+  Обучение завершено за 5178 с (86.3 мин)
+  Логи и чекпоинты: logs/box_target_strong
+============================================================
+config.json                                          model_0.pt     model_150.pt  model_300.pt  model_450.pt  model_550.pt  model_700.pt  model_850.pt
+events.out.tfevents.1796708045.118b05d0ead8.14402.0  model_100.pt   model_200.pt  model_350.pt  model_50.pt   model_600.pt  model_750.pt  model_900.pt
+git                                                  model_1000.pt  model_250.pt  model_400.pt  model_500.pt  model_650.pt  model_800.pt  model_950.pt
+Загрузка чекпоинта: logs/box_target_strong/model_1000.pt
+Device -- cuda:0
+Key device -- {CudaDevice(id=0)}
+obs_shape: 66
+JITing reset and step
+Done JITing reset and step
+--------------------------------------------------------------------------------
+Resolved observation sets: 
+         actor :  ['state']
+         critic :  ['state']
+--------------------------------------------------------------------------------
+Actor Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (distribution): GaussianDistribution()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=8, bias=True)
+  )
+)
+Critic Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=1, bias=True)
+  )
+)
+Среда:    PandaPickCube
+Эпизодов: 10
+
+Запуск интерактивного просмотра через mujoco.viewer...
+(видно через VNC: http://localhost:6080/vnc.html)
+
+/usr/local/lib/python3.10/dist-packages/jax/_src/interpreters/xla.py:119: RuntimeWarning: overflow encountered in cast
+  return np.asarray(x, dtypes.canonicalize_dtype(x.dtype))
+  Эпизод 1/10: reward = 805.03, захват: ✘, успех: ✘ (расстояние до цели = 0.228 м, threshold = 0.05 м)
+  Эпизод 2/10: reward = 657.86, захват: ✘, успех: ✘ (расстояние до цели = 0.387 м, threshold = 0.05 м)
+  Эпизод 3/10: reward = 631.69, захват: ✘, успех: ✘ (расстояние до цели = 0.425 м, threshold = 0.05 м)
+  Эпизод 4/10: reward = 644.42, захват: ✘, успех: ✘ (расстояние до цели = 0.373 м, threshold = 0.05 м)
+  Эпизод 5/10: reward = 654.88, захват: ✘, успех: ✘ (расстояние до цели = 0.397 м, threshold = 0.05 м)
+  Эпизод 6/10: reward = 713.76, захват: ✘, успех: ✘ (расстояние до цели = 0.298 м, threshold = 0.05 м)
+  Эпизод 7/10: reward = 660.18, захват: ✘, успех: ✘ (расстояние до цели = 0.363 м, threshold = 0.05 м)
+  Эпизод 8/10: reward = 635.90, захват: ✘, успех: ✘ (расстояние до цели = 0.436 м, threshold = 0.05 м)
+  Эпизод 9/10: reward = 659.55, захват: ✘, успех: ✘ (расстояние до цели = 0.389 м, threshold = 0.05 м)
+  Эпизод 10/10: reward = 650.98, захват: ✘, успех: ✘ (расстояние до цели = 0.384 м, threshold = 0.05 м)
+
+Итого: захватов 0/10, success rate = 0/10, средняя награда 671.43
+
+---
+
+################################################################################
+                          Learning iteration 1000/1001                           
+
+                            Total steps: 164003840 
+                       Steps per second: 43561 
+                        Collection time: 3.021s 
+                          Learning time: 0.740s 
+                        Mean value loss: 0.1510
+                    Mean surrogate loss: -0.0005
+                      Mean entropy loss: -5.8598
+                            Mean reward: 4538.08
+                    Mean episode length: 150.00
+                          Learning rate: 0.0005767
+                        Mean policy std: 1.118
+                Mean episode box_target: 0.0000
+               Mean episode gripper_box: 0.0417
+        Mean episode no_floor_collision: 1.0000
+             Mean episode out_of_bounds: 0.0000
+         Mean episode robot_target_qpos: 0.9954
+--------------------------------------------------------------------------------
+                         Iteration time: 3.76s
+                           Time elapsed: 1:06:19
+                                    ETA: 0:00:00
+
+
+============================================================
+  Обучение завершено за 4004 с (66.7 мин)
+  Логи и чекпоинты: logs/qpos_strong
+============================================================
+config.json                                          model_0.pt     model_150.pt  model_300.pt  model_450.pt  model_550.pt  model_700.pt  model_850.pt
+events.out.tfevents.1796713678.118b05d0ead8.14915.0  model_100.pt   model_200.pt  model_350.pt  model_50.pt   model_600.pt  model_750.pt  model_900.pt
+git                                                  model_1000.pt  model_250.pt  model_400.pt  model_500.pt  model_650.pt  model_800.pt  model_950.pt
+Загрузка чекпоинта: logs/qpos_strong/model_1000.pt
+Device -- cuda:0
+Key device -- {CudaDevice(id=0)}
+obs_shape: 66
+JITing reset and step
+Done JITing reset and step
+--------------------------------------------------------------------------------
+Resolved observation sets: 
+         actor :  ['state']
+         critic :  ['state']
+--------------------------------------------------------------------------------
+Actor Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (distribution): GaussianDistribution()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=8, bias=True)
+  )
+)
+Critic Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=1, bias=True)
+  )
+)
+Среда:    PandaPickCube
+Эпизодов: 10
+
+Запуск интерактивного просмотра через mujoco.viewer...
+(видно через VNC: http://localhost:6080/vnc.html)
+
+/usr/local/lib/python3.10/dist-packages/jax/_src/interpreters/xla.py:119: RuntimeWarning: overflow encountered in cast
+  return np.asarray(x, dtypes.canonicalize_dtype(x.dtype))
+  Эпизод 1/10: reward = 107.03, захват: ✘, успех: ✘ (расстояние до цели = 0.228 м, threshold = 0.05 м)
+  Эпизод 2/10: reward = 106.07, захват: ✘, успех: ✘ (расстояние до цели = 0.387 м, threshold = 0.05 м)
+  Эпизод 3/10: reward = 110.65, захват: ✘, успех: ✘ (расстояние до цели = 0.425 м, threshold = 0.05 м)
+  Эпизод 4/10: reward = 109.60, захват: ✘, успех: ✘ (расстояние до цели = 0.373 м, threshold = 0.05 м)
+  Эпизод 5/10: reward = 100.91, захват: ✘, успех: ✘ (расстояние до цели = 0.397 м, threshold = 0.05 м)
+  Эпизод 6/10: reward = 107.55, захват: ✘, успех: ✘ (расстояние до цели = 0.298 м, threshold = 0.05 м)
+  Эпизод 7/10: reward = 105.24, захват: ✘, успех: ✘ (расстояние до цели = 0.363 м, threshold = 0.05 м)
+  Эпизод 8/10: reward = 108.83, захват: ✘, успех: ✘ (расстояние до цели = 0.436 м, threshold = 0.05 м)
+  Эпизод 9/10: reward = 112.96, захват: ✘, успех: ✘ (расстояние до цели = 0.389 м, threshold = 0.05 м)
+  Эпизод 10/10: reward = 100.32, захват: ✘, успех: ✘ (расстояние до цели = 0.384 м, threshold = 0.05 м)
+
+Итого: захватов 0/10, success rate = 0/10, средняя награда 106.92
+
+---
+
+################################################################################
+                          Learning iteration 1000/1001                           
+
+                            Total steps: 164003840 
+                       Steps per second: 38554 
+                        Collection time: 3.545s 
+                          Learning time: 0.704s 
+                        Mean value loss: 0.1109
+                    Mean surrogate loss: 0.0006
+                      Mean entropy loss: -14.0891
+                            Mean reward: 1040.89
+                    Mean episode length: 150.00
+                          Learning rate: 7.594e-05
+                        Mean policy std: 2.539
+                Mean episode box_target: 0.0781
+               Mean episode gripper_box: 0.9752
+        Mean episode no_floor_collision: 0.9999
+             Mean episode out_of_bounds: 0.0000
+         Mean episode robot_target_qpos: 0.3219
+--------------------------------------------------------------------------------
+                         Iteration time: 4.25s
+                           Time elapsed: 1:20:09
+                                    ETA: 0:00:00
+
+
+============================================================
+  Обучение завершено за 4834 с (80.6 мин)
+  Логи и чекпоинты: logs/no_floor_collision_2_5
+============================================================
+config.json                                          model_0.pt     model_150.pt  model_300.pt  model_450.pt  model_550.pt  model_700.pt  model_850.pt
+events.out.tfevents.1796718148.118b05d0ead8.15428.0  model_100.pt   model_200.pt  model_350.pt  model_50.pt   model_600.pt  model_750.pt  model_900.pt
+git                                                  model_1000.pt  model_250.pt  model_400.pt  model_500.pt  model_650.pt  model_800.pt  model_950.pt
+Загрузка чекпоинта: logs/no_floor_collision_2_5/model_1000.pt
+Device -- cuda:0
+Key device -- {CudaDevice(id=0)}
+obs_shape: 66
+JITing reset and step
+Done JITing reset and step
+--------------------------------------------------------------------------------
+Resolved observation sets: 
+         actor :  ['state']
+         critic :  ['state']
+--------------------------------------------------------------------------------
+Actor Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (distribution): GaussianDistribution()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=8, bias=True)
+  )
+)
+Critic Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=1, bias=True)
+  )
+)
+Среда:    PandaPickCube
+Эпизодов: 10
+
+Запуск интерактивного просмотра через mujoco.viewer...
+(видно через VNC: http://localhost:6080/vnc.html)
+
+/usr/local/lib/python3.10/dist-packages/jax/_src/interpreters/xla.py:119: RuntimeWarning: overflow encountered in cast
+  return np.asarray(x, dtypes.canonicalize_dtype(x.dtype))
+  Эпизод 1/10: reward = 833.06, захват: ✘, успех: ✘ (расстояние до цели = 0.228 м, threshold = 0.05 м)
+  Эпизод 2/10: reward = 690.20, захват: ✘, успех: ✘ (расстояние до цели = 0.387 м, threshold = 0.05 м)
+  Эпизод 3/10: reward = 656.33, захват: ✘, успех: ✘ (расстояние до цели = 0.425 м, threshold = 0.05 м)
+  Эпизод 4/10: reward = 703.21, захват: ✘, успех: ✘ (расстояние до цели = 0.373 м, threshold = 0.05 м)
+  Эпизод 5/10: reward = 686.78, захват: ✘, успех: ✘ (расстояние до цели = 0.397 м, threshold = 0.05 м)
+  Эпизод 6/10: reward = 769.82, захват: ✘, успех: ✘ (расстояние до цели = 0.298 м, threshold = 0.05 м)
+  Эпизод 7/10: reward = 688.75, захват: ✘, успех: ✘ (расстояние до цели = 0.363 м, threshold = 0.05 м)
+  Эпизод 8/10: reward = 670.53, захват: ✘, успех: ✘ (расстояние до цели = 0.436 м, threshold = 0.05 м)
+  Эпизод 9/10: reward = 691.02, захват: ✘, успех: ✘ (расстояние до цели = 0.389 м, threshold = 0.05 м)
+  Эпизод 10/10: reward = 692.14, захват: ✘, успех: ✘ (расстояние до цели = 0.384 м, threshold = 0.05 м)
+
+Итого: захватов 0/10, success rate = 0/10, средняя награда 708.18
+
+---
+

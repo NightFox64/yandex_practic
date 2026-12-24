@@ -1,0 +1,527 @@
+Подготовка: получите проект
+Весь код практики лежит в стартовом репозитории:
+https://github.com/Yandex-Practicum/ap-physiclaai-4
+Склонируйте его и запустите контейнер:
+
+git clone https://github.com/Yandex-Practicum/ap-physiclaai-4.git
+cd ap-physiclaai-4
+./scripts/run_container.sh   # соберёт Docker-образ и откроет shell в /workspace 
+Внутри контейнера доступны noVNC (http://localhost:6080/vnc.html — посмотреть на сцену) и TensorBoard (http://localhost:6006). Остановить контейнер: ./scripts/kill_container.sh.
+Windows. Команды git clone и ./scripts/run_container.sh запускайте из WSL2 (рекомендуется) или Git Bash — в обычных CMD и PowerShell .sh-скрипты не работают. На macOS и Linux — обычный терминал.
+Без локальной NVIDIA GPU — Google Colab. Обучение CNN на CPU непрактично. В корне проекта лежит ноутбук train_bc.ipynb — он обучает и оценивает все четыре конфигурации на GPU. LeRobot-датасет сначала соберите локально и загрузите в Google Drive по инструкции ноутбука. Откройте его в Colab по ссылке:
+https://colab.research.google.com/github/Yandex-Practicum/ap-physiclaai-4/blob/main/train_bc.ipynb
+— и перед запуском включите GPU: Среда выполнения → Сменить среду выполнения → T4 GPU. Разбираться в коде проекта при этом всё равно удобнее в локальной копии репозитория.
+Путь наблюдения: среда → датасет → модель
+Состав наблюдений не задан в одном месте — он «прошит» в трёх точках, и все три сейчас говорят про одно изображение.
+1. Среда отдаёт наблюдение — env.py
+Метод _get_obs() формирует то, что среда возвращает как наблюдение:
+
+def _get_obs(self) -> np.ndarray:
+    self.renderer.update_scene(self.data, camera=self._cam_id)
+    return self.renderer.render().copy()   # RGB-кадр 84×84×3 
+Сейчас BC-модель получает только изображение с камеры гриппера. Метод get_privileged_state() служит входом опорной политики; первые 8 значений также сохраняются в legacy-feature observation.state, но BC-модель его не использует.
+2. Сбор пишет наблюдение в датасет — collect_data.py
+В collect_episode() на каждом шаге сохраняется кадр, а LeRobotWriter записывает его в LeRobotDataset v3.0:
+
+self.dataset.add_frame({
+    "observation.images.front": np.asarray(obs, dtype=np.uint8),
+    "observation.state": np.asarray(state, dtype=np.float32),
+    "action": np.asarray(action, dtype=np.float32),
+    "task": "Pick up the cube and place it in the target",
+}) 
+Визуальное наблюдение хранится в feature observation.images.front. observation.state формы (8,) остаётся legacy-полем LeRobot и не является входом image-only BC-модели.
+3. Модель принимает наблюдение — model.py
+BCPolicy принимает изображение, прогоняет через CNN-энкодер (ResNet-18) и MLP-декодер выдаёт 8-мерное действие. Вход — один: картинка.
+Observation space — состав и формат наблюдений, которые модель получает на вход. В этом проекте он определяется согласованно в трёх местах: что отдаёт среда (_get_obs), что пишет сбор (features LeRobot), что принимает модель (вход BCPolicy). Эти три точки — единое соглашение о составе данных: если меняется одна точка, должны согласованно измениться и остальные, иначе пайплайн рассыпается (среда отдаёт новое наблюдение, но сбор его не пишет — модели просто нечего получать). Изменить observation space — значит изменить все три согласованно.
+Эти три точки — единое соглашение о составе данных: если меняется одна точка, должны согласованно измениться и остальные, иначе пайплайн рассыпается (среда отдаёт новое наблюдение, но сбор его не пишет — модели просто нечего получать). Изменить observation space — значит изменить все три согласованно.
+
+
+Состав наблюдений задаётся согласованно: env._get_obs() → observation.images.front в LeRobot → вход BCPolicy. Сейчас BC-модель использует только изображение.
+Практика: baseline (только изображение)
+Зафиксируем точку отсчёта. Можно использовать проверенный image-only baseline-чекпоинт из Практики 3 и не повторять долгое обучение.
+Готовый baseline-чекпоинт (Hugging Face): TODO: вставить URL после публикации best.pt
+Этот bc_10k обучен на 10 000 успешных экспертных эпизодов в LeRobotDataset, 100 эпохах, batch 64 и lr 1e-4. В checkpoint ещё нет поля obs_mode; это ожидаемо. В Уроке 6 вы добавите совместимый fallback: отсутствие поля означает режим image. Проверенный результат — 45/50 успешных эпизодов (90%) при seed 999. Всё равно запустите оценку самостоятельно и зафиксируйте полученное значение.
+После публикации скачайте файл по ссылке и сохраните как checkpoints/bc_10k_best.pt. Тогда baseline можно оценить так:
+
+python3 inference.py --checkpoint checkpoints/bc_10k_best.pt \
+    --model bc --episodes 50 --seed 999 
+Если хотите обучить baseline сами, используйте LeRobotDataset. Пути должны быть новыми: LeRobotWriter намеренно не дописывает данные в уже существующий каталог.
+
+# 1. Сбор демонстраций опорной политикой
+python3 collect_data.py --checkpoint checkpoints/rl_expert.pt \
+    --num_episodes 10000 --save_dir dataset/baseline_train_10k --only_success \
+    --seed 42 --format lerobot
+python3 collect_data.py --checkpoint checkpoints/rl_expert.pt \
+    --num_episodes 200 --save_dir dataset/baseline_eval --only_success \
+    --seed 100 --format lerobot
+
+# 2. Обучение baseline — только изображение
+python3 train_bc.py --train_dir dataset/baseline_train_10k \
+    --eval_dir dataset/baseline_eval --exp_name bc_image --obs_mode image \
+    --epochs 100 --batch_size 64 --lr 1e-4
+
+# 3. Rollout-оценка самостоятельно обученного baseline
+python3 inference.py --checkpoint logs/bc_image/checkpoints/best.pt \
+    --model bc --episodes 50 --seed 999 
+Rollout — это прогон обученной модели в среде: не разовое предсказание, а полный эпизод «наблюдение → действие → новое наблюдение», по которому считается SR.
+Без локальной GPU — выполните эти же шаги в Colab по train_bc.ipynb: ноутбук клонирует проект, соберёт датасет, обучит baseline и запустит rollout-оценку на бесплатной T4.
+Что записать
+Зафиксируйте baseline в таблице — это контракт честного сравнения. Все эти параметры в следующих экспериментах должны остаться неизменными, кроме состава наблюдений.
+Параметр	Baseline (image-only)
+Состав наблюдений	изображение 84×84×3
+Объём train-данных	10 000 эпизодов
+Эпохи / batch / lr	100 / 64 / 1e-4
+Финальный eval loss	
+Лучший eval loss (best.pt)	
+SR (50 эпизодов, seed 999)	/ 50
+Характер поведения / типичные ошибки	
+«Характер поведения» — словами: уверенно ли подводит гриппер, где чаще срывается (не находит куб / промахивается при захвате / роняет при переносе). Это пригодится в Уроке 6 при сравнении.
+Максим
+А если у меня SR на baseline почти нулевой — сравнение всё равно имеет смысл?
+Практикум
+Если baseline не решает задачу, то добавление проприоцепции тоже вряд ли поможет — сначала нужно разобраться с визуомоторным пайплайном. Но зафиксировать baseline в любом случае стоит: это ваша точка отсчёта.
+Два разных «зачем» — не смешивайте их.
+Зачем baseline как таковой — чтобы доказать эффект. Без зафиксированной точки отсчёта нельзя утверждать: проприоцепция помогла или не помогла; сравнивать не с чем. Baseline — это опорное значение (SR и поведение), относительно которого измеряется любое последующее изменение.
+Зачем фиксировать «прочие равные» — чтобы сравнение было корректным. Объём данных, число эпох, batch, lr, seed должны совпадать с будущими экспериментами. Тогда разница в SR объясняется именно составом наблюдений, а не побочными факторами (например, лишними эпохами). Изменена должна быть только одна переменная — состав наблюдений.
+Практикум
+В инженерной практике эти два «зачем» путают чаще, чем кажется: кто-то фиксирует SR один раз и потом сравнивает с ним всё подряд, забыв, что данные или гиперпараметры давно уехали в сторону. Таблица, которую вы заполнили выше, — страховка именно от этой ошибки 
+Контрольные точки
+Понимаю, что состав наблюдений задан согласованно в env._get_obs(), features LeRobot (collect_data.py) и входе BCPolicy.
+Могу указать файл и место, где определяется, что попадает в датасет как наблюдение.
+Обучил(а) baseline (image-only) и заполнил(а) baseline-таблицу: данные, гиперпараметры, eval loss, SR, поведение.
+Понимаю, зачем фиксировать «прочие равные» для корректного сравнения.
+Практика: напишите метод get_proprio() в env.py
+Этот метод вы напишете сами — он короткий, но заставляет разобраться, откуда в MuJoCo берутся данные суставов. Скопировать готовый сниппет — значит пропустить именно тот момент, ради которого урок и существует.
+Проприоцептивный вектор собирается из данных, которые MuJoCo и так считает на каждом шаге:
+- положения суставов живут в массиве self.data.qpos — первые 9 элементов это 7 суставов руки + 2 пальца гриппера;
+- скорости суставов — в self.data.qvel, первые 7 элементов (суставы руки, без пальцев).
+Итого 16 чисел. Это реалистичный сенсор: на настоящем роботе такие данные дают энкодеры суставов.
+Что нужно реализовать
+В env.py, в классе PandaPickCubeEnv, рядом с _get_obs() и get_privileged_state(), напишите:
+Метод get_proprio(self) -> np.ndarray, который:
+берёт первые 9 значений из self.data.qpos (положения) и первые 7 из self.data.qvel (скорости) — обязательно через .copy(), иначе вы вернёте ссылку на внутренний буфер MuJoCo, который перезапишется на следующем шаге;
+склеивает их в один вектор (np.concatenate);
+приводит к float32 — датасет и модель работают с этим типом.
+Свойство proprio_dim, возвращающее размерность вектора (16). Оно пригодится в Уроке 5, когда модель будет строить вход по этой размерности.
+Константы NUM_ARM_JOINTS = 7 и NUM_FINGERS = 2 уже определены вверху env.py — используйте их вместо «магических» чисел 9 и 7.
+Попробуйте написать метод сами, прежде чем открывать эталон.
+Эталонное решение
+
+
+def get_proprio(self) -> np.ndarray:
+    """Проприоцепция: положения (9) и скорости (7) суставов — 16-dim."""
+    joint_pos = self.data.qpos[:NUM_ARM_JOINTS + NUM_FINGERS].copy()  # 9
+    joint_vel = self.data.qvel[:NUM_ARM_JOINTS].copy()                # 7
+    return np.concatenate([joint_pos, joint_vel]).astype(np.float32)  # 16
+
+@property
+def proprio_dim(self) -> int:
+    return NUM_ARM_JOINTS + NUM_FINGERS + NUM_ARM_JOINTS  # 16 
+Частые ошибки: забытый .copy() (вектор «живёт» и меняется вместе с симуляцией), срез qvel[:9] вместо qvel[:7] (получится 18 чисел вместо 16), пропущенный astype(np.float32) (MuJoCo отдаёт float64).
+Почему именно эти данные
+Ключевое различие — реалистичный сенсор vs привилегированные координаты. Углы и скорости суставов (qpos/qvel) измеряются энкодерами, которыми оснащён каждый реальный манипулятор: эти данные доступны и в симуляции, и на настоящем железе, поэтому модель, обученная на них, переносима на реального робота. privileged_state — совсем другая история: координаты куба, цели и гриппера в мировой системе «знает» только симулятор. У реального робота нет датчика, выдающего точную мировую позицию куба, — обучив модель на этих числах, вы получите систему, которая работает исключительно в симуляции и разваливается при первой попытке перенести её на железо.
+Поэтому в observation space BC-модели берут проприоцепцию, а не полный privileged_state — только то, что переносимо на реальное оборудование. Это сознательное ограничение задачи, а не недосмотр.
+Максим
+А можно было взять все 29 чисел из privileged_state — больше данных же лучше?
+Практикум
+Больше данных — не всегда лучше. Координаты куба и цели из privileged_state недоступны на реальном роботе. Если обучить модель на них, она не перенесётся на железо. Проприоцепция — реалистичный сенсор.
+Соблазн взять всё — привилегированное состояние целиком — понятен: больше сигналов, ниже loss, эффектнее графики. Но в Physical AI-инженерии это ловушка: модель, обученная на недоступных на реальном роботе данных, красиво работает только там, где эти данные есть, — в симуляторе. Реалистичность входа — не формальное ограничение, а условие того, что весь этот пайплайн вообще имеет смысл строить.
+Практика: проверка корректности
+Прежде чем тащить проприо дальше по пайплайну, убедитесь, что метод работает. В контейнере:
+
+import numpy as np
+from env import PandaPickCubeEnv
+
+env = PandaPickCubeEnv()
+env.reset(seed=0)
+p = env.get_proprio()
+
+print("shape:", p.shape)            # (16,)
+print("proprio_dim:", env.proprio_dim)  # 16
+print("dtype:", p.dtype)            # float32
+print("min/max:", round(float(p.min()), 3), round(float(p.max()), 3))
+print("первые 9 (положения):", np.round(p[:9], 3))
+print("последние 7 (скорости):", np.round(p[9:], 3))
+env.close() 
+Что вы должны увидеть и как это понять:
+shape == (16,), proprio_dim == 16 — размерность совпадает с ожидаемой.
+После reset рука в стартовой позе (keyframe home), поэтому первые 9 значений — это углы суставов home-позы (например, [0, 0, 0, -1.571, 0, 1.571, -0.785, 0.04, 0.04]), а последние 7 (скорости) ≈ 0 — рука ещё неподвижна.
+Значения положений — в радианах, в пределах диапазонов суставов (примерно от −3 до +3.7). Аномалий (NaN, гигантские числа) быть не должно.
+Проверка «в динамике»
+Сделайте несколько шагов и убедитесь, что проприо меняется (рука движется → скорости ненулевые):
+
+env.reset(seed=0)
+for _ in range(10):
+    env.step(np.random.uniform(-0.3, 0.3, size=8).astype(np.float32))
+p = env.get_proprio()
+print("скорости после шагов:", np.round(p[9:], 3))  # теперь не нули 
+Контрольные точки
+Добавил(а) метод get_proprio() и свойство proprio_dim в env.py.
+get_proprio() возвращает вектор (16,) типа float32.
+После reset положения соответствуют home-позе, скорости ≈ 0; после шагов скорости становятся ненулевыми.
+Значения в разумном диапазоне (радианы суставов), без NaN и аномалий.
+Понимаю, почему берётся проприоцепция, а не весь privileged_state.
+Практика: научите collect_data.py писать проприо
+Сейчас на каждом шаге сбор сохраняет только кадр. Ваша задача — добавить параллельную запись проприо. Правку вы сделаете сами: она затрагивает три места в файле, и найти их — часть упражнения (в Уроке 2 вы уже разбирали, как устроен путь наблюдения через этот скрипт).
+Что нужно реализовать
+Откройте collect_data.py и внесите три изменения:
+В collect_episode() — собирайте проприо синхронно с кадрами. Найдите, где создаётся и пополняется obs_list. Заведите рядом proprio_list и добавляйте в него env.get_proprio() в тех же двух точках, где пополняется obs_list: сразу после reset и после каждого env.step. Одна пара (кадр, проприо) — одно состояние среды.
+В конце collect_episode() — верните проприо вместе с остальными массивами. По аналогии с obs_arr: обрежьте список до длины T, соберите через np.stack, приведите к float32 и добавьте в return.
+В LeRobotWriter — расширьте схему и frame. Добавьте отдельный feature observation.proprio с dtype="float32" и shape=(16,). Не расширяйте observation.state: это legacy-поле формы (8,). Затем примите proprio_arr в add_episode, включите его в проверку длин и записывайте под тем же ключом в каждый frame.
+В main() — передайте массив writer'у. Примите proprio_arr из collect_episode и вызовите writer.add_episode(obs_arr, state_arr, proprio_arr, act_arr).
+Согласуйте teleop.py. Ручная запись в LeRobot использует тот же writer: заведите proprio_list после reset, пополняйте после каждого step и передавайте собранный массив в save_lerobot_episode. NPZ-ветку teleop менять не нужно.
+Формат NPZ в скрипте оставлен только для обратной совместимости с ранними демонстрациями. Датасеты для обучения в этой практике собирайте с --format lerobot: train_bc.py читает LeRobotDataset, а не NPZ-файлы.
+Прежде чем открыть эталон, проверьте себя вопросом: если добавить env.get_proprio() только внутри цикла, но не после reset, — на сколько разойдутся длины obs и proprio?
+Эталонное решение
+
+В collect_episode():
+
+    obs = env.reset(seed=rng_seed)
+    state = env.get_privileged_state()
+
+    obs_list = [obs]
+    state_list = [state[:8].copy()]
+    proprio_list = [env.get_proprio()]   # ← НОВОЕ: проприо в момент наблюдения
+    action_list = []
+
+    for _ in range(env.episode_length):
+        # ... опорная политика выбирает action ...
+        obs, success, done = env.step(action)
+        state = env.get_privileged_state()
+
+        action_list.append(action)
+        obs_list.append(obs)
+        state_list.append(state[:8].copy())
+        proprio_list.append(env.get_proprio())   # ← НОВОЕ
+        if done:
+            break 
+Упаковка и возврат:
+
+    T = len(action_list)
+    obs_arr = np.stack(obs_list[:T]).astype(np.uint8)
+    state_arr = np.stack(state_list[:T]).astype(np.float32)
+    proprio_arr = np.stack(proprio_list[:T]).astype(np.float32)   # ← НОВОЕ
+    act_arr = np.stack(action_list).astype(np.float32)
+    dones = np.zeros(T, dtype=np.float32); dones[-1] = 1.0
+    return obs_arr, state_arr, proprio_arr, act_arr, dones, int(success) 
+В схеме LeRobotWriter:
+
+joint_names = [f"joint_{i}" for i in range(1, 8)] + ["gripper"]
+proprio_names = (
+    [f"joint_{i}_pos" for i in range(1, 8)]
+    + ["left_finger_pos", "right_finger_pos"]
+    + [f"joint_{i}_vel" for i in range(1, 8)]
+)
+features = {
+    "observation.state": {
+        "dtype": "float32", "shape": (8,), "names": joint_names,
+    },
+    "action": {
+        "dtype": "float32", "shape": (8,), "names": joint_names,
+    },
+    "observation.images.front": {
+        "dtype": "video",
+        "shape": (84, 84, 3),
+        "names": ["height", "width", "channels"],
+    },
+    "observation.proprio": {
+        "dtype": "float32",
+        "shape": (16,),
+        "names": proprio_names,
+    },
+} 
+В add_episode добавьте массив в синхронный zip и frame:
+
+for obs, state, proprio, action in zip(
+    obs_arr, state_arr, proprio_arr, act_arr, strict=True
+):
+    self.dataset.add_frame({
+        "observation.state": np.asarray(state, dtype=np.float32),
+        "observation.proprio": np.asarray(proprio, dtype=np.float32),
+        "action": np.asarray(action, dtype=np.float32),
+        "observation.images.front": np.asarray(obs, dtype=np.uint8),
+        "task": "Pick up the cube and place it in the target",
+    }) 
+И в main():
+
+obs_arr, state_arr, proprio_arr, act_arr, dones, success = collect_episode(...)
+writer.add_episode(obs_arr, state_arr, proprio_arr, act_arr) 
+Ответ на вопрос перед эталоном: ровно на 1 — obs_list стартует с кадра после reset, а proprio_list был бы пуст в этот момент. Именно такие расхождения ловит проверка длин ниже.
+Выравнивание модальностей. Проприо записывается в тот же момент, что и кадр (obs_list и proprio_list пополняются вместе). Это критично: пара (изображение, проприо) на шаге t должна соответствовать одному и тому же состоянию среды, иначе модель будет учиться на рассогласованных данных.
+Максим
+А если я забуду добавить get_proprio() в одном месте цикла — данные просто не совпадут по длине?
+Практикум
+Именно так — и это ловится проверкой в конце урока. Если obs.shape[0] != proprio.shape[0], значит где-то пропущена запись. Лучше поймать это сейчас, чем получить странные результаты обучения.
+Рассогласование модальностей — один из тех багов, которые не кричат об ошибке, а тихо портят обучение. Код отработает без исключений, датасет запишется, модель обучится — просто на паре (кадр от одного момента, проприо от другого), которая физически не могла возникнуть в реальности. Loss будет чуть выше ожидаемого, а причину вы будете искать где угодно, только не в синхронности записи. Проверка длин — не формальность, а единственный дешёвый способ поймать это заранее.
+Практика: сбор и проверка
+Соберите датасет так же, как baseline, с теми же seed и числом эпизодов — чтобы потом сравнение было корректным (одинаковые стартовые условия, одинаковый объём):
+
+python3 collect_data.py --checkpoint checkpoints/rl_expert.pt \
+    --num_episodes 10000 --save_dir dataset/train_10k --only_success \
+    --seed 42 --format lerobot
+python3 collect_data.py --checkpoint checkpoints/rl_expert.pt \
+    --num_episodes 200 --save_dir dataset/eval --only_success \
+    --seed 100 --format lerobot 
+Каталоги dataset/train_10k и dataset/eval не должны существовать до запуска: writer защищает датасет от случайного смешивания или перезаписи эпизодов.
+Совет: так как теперь датасет содержит обе модальности, его хватит и для baseline (используем только obs), и для мультимодали (используем obs + proprio), и для ablation (только proprio). Один сбор — три эксперимента на идентичных данных.
+Проверка датасета
+
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+ds = LeRobotDataset(
+    repo_id="local/practice4",
+    root="dataset/train_10k",
+    video_backend="torchcodec",
+)
+sample = ds[0]
+print("эпизодов:", ds.meta.total_episodes)                         # 10000
+print("image:", sample["observation.images.front"].shape)          # (3, 84, 84)
+print("state:", sample["observation.state"].shape)                 # (8,)
+print("proprio:", sample["observation.proprio"].shape)             # (16,)
+print("action:", sample["action"].shape)                           # (8,) 
+Что проверяем:
+- в sample появился feature observation.proprio;
+- observation.proprio имеет форму (16,), тип torch.float32;
+- изображение декодируется как (3, 84, 84), а action имеет форму (8,);
+- ds.meta.total_episodes совпадает с целевым числом эпизодов;
+- тесты синхронности и writer проходят: pytest -q tests/test_collect_data_proprio.py tests/test_lerobot_writer.py.
+Контрольные точки
+Изменил(а) collect_data.py: проприо собирается синхронно с изображением и пишется в LeRobotWriter.
+Собрал(а) dataset/train_10k и dataset/eval с теми же seed/объёмом, что и baseline.
+Проверка пройдена: в LeRobot sample есть observation.proprio (16,), тип и формы features корректны, число эпизодов верное.
+Понимаю асимметрию: датасет без observation.proprio не годится для мультимодальной модели, но полный датасет подходит и для image-only режима.
+Практика: сделайте BCPolicy мультимодальной
+Конкретные размерности. Изображение → ResNet-18 → 512 признаков. Для proprio_encoder_type="mlp": 16 → MLP → 64, вход декодера в both равен 576. Для identity: нормализованные 16 значений идут напрямую, вход декодера равен 528. Действие в обоих случаях имеет размерность 8.
+Эту правку — самую содержательную в практике — вы напишете сами. Текущий BCPolicy в model.py жёстко устроен под один вход: энкодер создаётся всегда, forward принимает только obs. Ваша задача — превратить его в конструктор из веток.
+Что нужно реализовать в model.py
+Расширьте сигнатуру __init__ параметрами proprio_dim=16, use_image=True, use_proprio=False, proprio_mean=None, proprio_std=None, proprio_encoder_type="mlp". Разрешите только mlp и identity.
+Сделайте ветки условными. CNN создавайте только при use_image. При use_proprio в варианте mlp используйте Linear(16→64) + ReLU, Linear(64→64) + ReLU; в identity не добавляйте обучаемых преобразований. Учитывайте в feat_dim соответственно 64 или 16. Декодер стройте от итоговой суммы.
+Сохраните статистики нормализации через register_buffer, а не как обычные атрибуты. Буферы попадают в state_dict, то есть в чекпоинт — ровно то свойство, которое обсуждалось выше: на инференсе модель нормирует проприо теми же mean/std, что при обучении, ничего не пересчитывая.
+Перепишите forward(obs=None, proprio=None). Изображение из LeRobotDataset уже приходит как BCHW float32 в диапазоне [0,1]: не переставляйте оси повторно. Для проприо выполните нормализацию (proprio - mean) / (std + 1e-6), затем MLP или identity-путь. Конкатенируйте доступные признаки по последней оси и подайте в декодер.
+Что нужно реализовать в train_bc.py
+Добавьте флаги --obs_mode {image|both|proprio} и --proprio_encoder_type {mlp|identity}.
+Научите EpisodeDataset читать observation.images.front и observation.proprio согласно режиму и возвращать словарь с ключами image, proprio, action (только нужные модальности).
+Реализуйте compute_proprio_stats: mean/std формы (16,) только по train-датасету, с population std (unbiased=False).
+В цикле обучения подавайте доступные значения в model(obs=..., proprio=...).
+Сохраняйте в checkpoint и obs_mode, и proprio_encoder_type: оба параметра нужны для восстановления архитектуры на инференсе.
+Напишите обе правки сами. Скелет уже есть: как выглядит однострочная image-ветка, видно в текущем forward, а цикл из пяти шагов в train_step не меняется вовсе.
+Эталонное решение (model.py)
+
+
+class BCPolicy(nn.Module):
+    def __init__(self, action_dim=8, encoder_name="resnet18",
+                 proprio_dim=16, use_image=True, use_proprio=False,
+                 proprio_mean=None, proprio_std=None,
+                 proprio_encoder_type="mlp"):
+        super().__init__()
+        if not use_image and not use_proprio:
+            raise ValueError("Нужно включить хотя бы одну модальность")
+        if proprio_encoder_type not in {"mlp", "identity"}:
+            raise ValueError("Неизвестный proprio_encoder_type")
+        self.use_image, self.use_proprio = use_image, use_proprio
+        self.proprio_encoder_type = proprio_encoder_type
+        feat_dim = 0
+        if use_image:
+            self.encoder = timm.create_model(encoder_name, pretrained=True, num_classes=0)
+            feat_dim += self.encoder.num_features  # 512
+        if use_proprio:
+            self.register_buffer("proprio_mean", torch.as_tensor(proprio_mean, dtype=torch.float32))
+            self.register_buffer("proprio_std",  torch.as_tensor(proprio_std,  dtype=torch.float32))
+            if proprio_encoder_type == "mlp":
+                self.proprio_encoder = nn.Sequential(
+                    nn.Linear(proprio_dim, 64), nn.ReLU(),
+                    nn.Linear(64, 64), nn.ReLU(),
+                )
+                feat_dim += 64
+            else:
+                self.proprio_encoder = nn.Identity()
+                feat_dim += proprio_dim
+        self.decoder = nn.Sequential(
+            nn.Linear(feat_dim, 256), nn.ReLU(),
+            nn.Linear(256, 128), nn.ReLU(),
+            nn.Linear(128, action_dim), nn.Tanh())
+
+    def forward(self, obs=None, proprio=None):
+        parts = []
+        if self.use_image:
+            if obs.ndim == 3:
+                obs = obs.unsqueeze(0)
+            # LeRobot уже возвращает BCHW float32 [0,1]
+            parts.append(self.encoder(obs))
+        if self.use_proprio:
+            p = (proprio - self.proprio_mean) / (self.proprio_std + 1e-6)
+            parts.append(self.proprio_encoder(p))
+        z = torch.cat(parts, dim=-1) if len(parts) > 1 else parts[0]
+        return self.decoder(z) 
+Частые ошибки: mean/std как обычные атрибуты — тогда они не попадут в checkpoint; повторная перестановка CHW-изображения из LeRobot; фиксированный Linear(576, ...), который сломает identity (528 в режиме both) и proprio-only.
+Эталонное решение (ключевой фрагмент train_bc.py)
+
+
+def compute_proprio_stats(dataset):
+    values = torch.stack([dataset[i]["proprio"] for i in range(len(dataset))])
+    return values.mean(dim=0), values.std(dim=0, unbiased=False)
+
+proprio_mean, proprio_std = compute_proprio_stats(train_dataset)
+model = BCPolicy(
+    use_image=use_image,
+    use_proprio=use_proprio,
+    proprio_mean=proprio_mean,
+    proprio_std=proprio_std,
+    proprio_encoder_type=args.proprio_encoder_type,
+) 
+EpisodeDataset.__getitem__ возвращает именованный словарь, например для both: {"image": image, "proprio": proprio, "action": action}. В train/eval переносите на device только присутствующие ключи.
+В каждый checkpoint добавьте:
+
+"obs_mode": args.obs_mode,
+"proprio_encoder_type": args.proprio_encoder_type, 
+Запуск
+Обучите мультимодальную модель и (для честного сравнения) baseline на том же датасете:
+
+# Baseline — только изображение (на новом датасете, для идентичных данных)
+python3 train_bc.py --train_dir dataset/train_10k --eval_dir dataset/eval \
+    --exp_name bc_image --obs_mode image --proprio_encoder_type mlp \
+    --epochs 100 --batch_size 64 --lr 1e-4
+
+# Мультимодаль — изображение + проприо
+python3 train_bc.py --train_dir dataset/train_10k --eval_dir dataset/eval \
+    --exp_name bc_both_mlp --obs_mode both --proprio_encoder_type mlp \
+    --epochs 100 --batch_size 64 --lr 1e-4 
+Все гиперпараметры и proprio_encoder_type одинаковы — отличается только obs_mode. Отдельный identity-прогон вы добавите в Уроке 7.
+Практика: сравнение train/eval loss
+
+tensorboard --logdir logs/ --bind_all --port 6006 
+Откройте http://localhost:6006, выберите оба эксперимента (bc_image, bc_both_mlp). Сравните:
+train/loss: насколько ниже опускается train loss у мультимодальной модели — добавление информативного входа обычно позволяет точнее воспроизводить действия эксперта на train.
+eval/loss: главный индикатор обобщения. Смотрите на уровень (ниже/выше baseline) и динамику (есть ли переобучение — рост eval loss при падающем train).
+Контрольные точки
+BCPolicy принимает обе модальности и поддерживает mlp и identity для нормализованного proprio-вектора.
+Проприо нормализуется; mean/std считаются по train и сохраняются в чекпоинт.
+train_bc.py поддерживает --obs_mode и --proprio_encoder_type, возвращает именованные batch и подаёт нужные модальности.
+Обучены bc_image и bc_both_mlp на одном LeRobotDataset с одинаковыми гиперпараметрами.
+В TensorBoard сравнены train/eval loss; различия в уровне и динамике зафиксированы.
+Практика: адаптируйте inference.py
+Осталось последнее звено каскада из урока «Зачем роботу новые сенсоры» — оценка. Сейчас inference.py умеет работать только с image-моделью: load_bc_policy создаёт BCPolicy(action_dim=8) без флагов модальностей, а run_episode_bc подаёт в модель только кадр. Мультимодальный checkpoint содержит proprio-ветку, буферы нормализации и может иметь другой размер входа decoder (576 для mlp, 528 для identity), поэтому архитектуру нужно восстановить до загрузки state_dict.
+Что нужно реализовать
+В load_bc_policy — прочитайте obs_mode и proprio_encoder_type. Для старого baseline-checkpoint используйте fallback "image", а для checkpoint без архитектурного поля — "mlp". Создайте BCPolicy с соответствующими use_image / use_proprio. Для конфигураций с проприо передайте заглушки mean/std (нули и единицы) — реальные буферы затем восстановятся из state_dict.
+В run_episode_bc — на каждом шаге, если модель использует проприо, снимайте env.get_proprio() в тот же момент, что и кадр (то же правило синхронности, что при сборе), и передавайте в модель обе модальности.
+Напишите правку сами — а эталон ниже.
+Эталонное решение
+
+
+def load_bc_policy(checkpoint_path, device):
+    checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
+    obs_mode = checkpoint.get("obs_mode", "image")
+    proprio_encoder_type = checkpoint.get("proprio_encoder_type", "mlp")
+    use_image = obs_mode in ("image", "both")
+    use_proprio = obs_mode in ("proprio", "both")
+    policy = BCPolicy(
+        action_dim=8,
+        use_image=use_image,
+        use_proprio=use_proprio,
+        proprio_mean=np.zeros(16),
+        proprio_std=np.ones(16),
+        proprio_encoder_type=proprio_encoder_type,
+    )
+    policy.load_state_dict(checkpoint["model_state_dict"])  # буферы mean/std перезапишутся отсюда
+    policy.to(device)
+    policy.eval()
+    return policy
+
+
+def run_episode_bc(env, policy, device, seed):
+    obs = env.reset(seed=seed)
+
+    for step in range(env.episode_length):
+        obs_t = None
+        proprio_t = None
+        if policy.use_image:
+            obs_t = (
+                torch.from_numpy(obs)
+                .permute(2, 0, 1)
+                .unsqueeze(0)
+                .to(device=device, dtype=torch.float32)
+                .div_(255.0)
+            )
+        if policy.use_proprio:
+            proprio_t = (
+                torch.from_numpy(env.get_proprio()).unsqueeze(0).to(device)
+            )
+        with torch.no_grad():
+            action = policy(obs=obs_t, proprio=proprio_t).squeeze(0).cpu().numpy()
+        obs, success, done = env.step(action)
+        if done:
+            return success, step + 1
+
+    return False, env.episode_length 
+Практика: rollout-оценка
+Запустите обе модели с одинаковым seed — тогда стартовые конфигурации эпизодов совпадают, и разница в SR объясняется политикой, а не расстановкой объектов:
+
+python3 inference.py --checkpoint checkpoints/bc_10k_best.pt --model bc --episodes 50 --seed 999
+python3 inference.py --checkpoint logs/bc_both_mlp/checkpoints/best.pt --model bc --episodes 50 --seed 999 
+Если вы обучали bc_image сами, вместо готового файла используйте logs/bc_image/checkpoints/best.pt.
+После вашей правки inference.py определяет по checkpoint и состав входов (obs_mode), и архитектуру proprio-ветки (proprio_encoder_type), а затем подаёт нужные модальности сам. Зафиксируйте для каждой модели: SR (N/50) и типичные неудачи — где модель срывается (не нашла куб / промах при захвате / уронила при переносе / неточное размещение).
+Тот же seed — те же стартовые условия. Seed фиксирует начальные позиции куба и цели. Траектории всё равно разойдутся (разные политики действуют по-разному), но обе модели стартуют из одинаковых ситуаций — это и делает сравнение SR честным.
+Максим
+А что если SR одинаковый, но поведение визуально отличается?
+Практикум
+Это важное наблюдение — запишите его в столбец «типичные ошибки». SR — одно число, а характер ошибок может подсказать, где именно помогла (или не помогла) проприоцепция: при подводе, захвате или переносе.
+Практика: таблица сравнения
+Сведите baseline и мультимодаль в одну таблицу. Перед выводами проверьте, что всё, кроме состава наблюдений, совпадает.
+Параметр	bc_image (baseline)	bc_both_mlp (мультимодаль)
+Состав наблюдений	изображение	изображение + проприо
+Proprio encoder	—	mlp
+Объём train-данных	10 000	10 000
+Эпохи / batch / lr	100 / 64 / 1e-4	100 / 64 / 1e-4
+Seed инференса	999	999
+Финальный eval loss		
+Лучший eval loss		
+SR (50 эпизодов)	/ 50	/ 50
+Типичные ошибки		
+Строки «объём данных», «эпохи/batch/lr», «seed» у обеих моделей обязаны совпадать — иначе сравнение некорректно. Экспериментальная переменная здесь — obs_mode; proprio encoder у image-only модели просто неприменим. Если что-то ещё разошлось, переобучите, выровняв параметры.
+Контрольные точки
+Адаптировал(а) inference.py: модель восстанавливается по obs_mode и proprio_encoder_type, проприо подаётся синхронно с кадром.
+Запустил(а) инференс bc_image и bc_both_mlp с одним seed; зафиксировал(а) SR и типичные ошибки.
+Заполнил(а) таблицу сравнения; проверил(а), что данные, эпохи, гиперпараметры и seed совпадают.
+Сделал(а) обоснованный вывод об эффекте проприоцепции, указав зафиксированные переменные.
+Могу объяснить связь с sensor fusion и мультимодальным входом.
+Практика: ablation «только проприоцепция»
+Сначала — запишите ожидание (до запуска). Прежде чем обучать bc_proprio, зафиксируйте для себя, какого SR вы от неё ждёте и почему. Готовых формулировок здесь нет — это должно быть ваше собственное предсказание. Запишите его отдельно; после эксперимента вы вернётесь к нему и проверите, совпало ли.
+Поскольку LeRobotDataset уже содержит обе модальности, эксперимент сводится к обучению и оценке третьей конфигурации — на тех же данных и гиперпараметрах, что bc_image и bc_both_mlp:
+
+# Обучение: только проприоцепция (тот же датасет, те же гиперпараметры)
+python3 train_bc.py --train_dir dataset/train_10k --eval_dir dataset/eval \
+    --exp_name bc_proprio --obs_mode proprio --proprio_encoder_type mlp \
+    --epochs 100 --batch_size 64 --lr 1e-4
+
+# Rollout-оценка (тот же seed)
+python3 inference.py --checkpoint logs/bc_proprio/checkpoints/best.pt \
+    --model bc --episodes 50 --seed 999 
+Архитектурный ablation: прямая конкатенация
+Теперь зафиксируйте obs_mode=both и поменяйте только способ обработки проприо. В identity модель нормализует 16 значений теми же train mean/std и сразу конкатенирует их с 512 визуальными признаками. Обучаемого proprio-MLP нет; decoder получает 528 признаков вместо 576.
+Перед запуском также запишите ожидание: станет ли SR выше, ниже или останется примерно тем же по сравнению с bc_both_mlp, и почему.
+identity не означает «убрать проприо». Вектор по-прежнему входит в модель и нормализуется статистиками train-датасета. Убирается только обучаемое преобразование 16→64 перед конкатенацией.
+
+# Обучение: обе модальности, но без proprio-MLP
+python3 train_bc.py --train_dir dataset/train_10k --eval_dir dataset/eval \
+    --exp_name bc_both_identity --obs_mode both \
+    --proprio_encoder_type identity \
+    --epochs 100 --batch_size 64 --lr 1e-4
+
+# Rollout-оценка на тех же стартовых конфигурациях
+python3 inference.py \
+    --checkpoint logs/bc_both_identity/checkpoints/best.pt \
+    --model bc --episodes 50 --seed 999 
+Сравнивайте bc_both_identity именно с bc_both_mlp: у них совпадают данные, obs_mode, нормализация, обучение и seed, отличается только proprio_encoder_type. Так вы изолируете вклад обучаемого MLP, а не вклад самой проприоцепции.
+Заполните сводную таблицу из четырёх строк:
+Модель	Наблюдения	Proprio encoder	Данные	Эпохи/lr	Лучший eval loss	SR (50)	Типичные ошибки
+bc_image	изображение	—	10 000	100 / 1e-4		/50	
+bc_proprio	проприоцепция	mlp	10 000	100 / 1e-4		/50	
+bc_both_mlp	изображение + проприо	mlp	10 000	100 / 1e-4		/50	
+bc_both_identity	изображение + проприо	identity	10 000	100 / 1e-4		/50	
+Для модального ablation меняется только obs_mode; для архитектурного — только proprio_encoder_type. Не смешивайте эти два сравнения в один вывод.
+Контрольные точки
+Понимаю назначение ablation study (оценка вклада компонента).
+Записал(а) ожидания ДО запуска; обучил(а) и оценил(а) bc_proprio и bc_both_identity.
+Раздельно сравнил(а) модальный ablation (image/proprio/both) и архитектурный (mlp/identity).
+Обсудил(а) результат относительно записанного ожидания.
+Могу объяснить на конкретном примере, почему изменение observation space — это каскад изменений во всём пайплайне.
